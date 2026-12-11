@@ -22,8 +22,14 @@ const execFileAsync = promisify(execFile)
 const ORIGIN = 'http://127.0.0.1:3080'
 const API = '/plugins/harness-launcher/api'
 
-function createHarness() {
+/**
+ * Build a Host-ish context. `authenticatedUrl` names the runtime: a function is
+ * the pre-0.2.3-alpha.1 connection service, `null` is the current one where the
+ * method is gone and the URL arrives through `webserver/entry-url` instead.
+ */
+function createHarness({ authenticatedUrl = (base) => `${base}/?token=launch-token` } = {}) {
   const routes = []
+  const listeners = new Map()
   const ctx = {
     webServer: {
       getOrigin: () => ORIGIN,
@@ -32,12 +38,19 @@ function createHarness() {
         return () => {}
       },
     },
-    get: (name) => (name === 'connection'
-      ? { authenticatedUrl: (base) => `${base}/?token=launch-token` }
+    get: (name) => (name === 'connection' && authenticatedUrl !== null
+      ? { authenticatedUrl }
       : undefined),
     effect: (setup) => {
       setup()
       return () => {}
+    },
+    on(event, listener) {
+      if (!listeners.has(event)) listeners.set(event, [])
+      listeners.get(event).push(listener)
+    },
+    emit(_target, event, ...args) {
+      for (const listener of listeners.get(event) ?? []) listener(...args)
     },
   }
   return { ctx, routes }
@@ -89,6 +102,39 @@ test('every mutation keeps the credential requirement', () => {
   assert.equal(policyOf(route, request(`${API}/close`, { method: 'POST' })), 'required')
   assert.equal(policyOf(route, request(`${API}/restart`, { method: 'POST' })), 'required')
   assert.equal(policyOf(route, request(`${API}/status`)), 'required')
+})
+
+test('the launch URL comes from the entry-url collection when the connection has no token', async () => {
+  const { ctx, routes } = createHarness({ authenticatedUrl: null })
+  ctx.on('webserver/entry-url', (base, entries) => {
+    entries.push({ label: 'dsh web', open: true, url: `${base}/?token=web-session` })
+  })
+  apply(ctx)
+  const res = fakeResponse()
+  await routes[0].handler(request(`${API}/url`), res)
+  assert.equal(res.captured.status, 200)
+  assert.equal(res.captured.body, `${ORIGIN}/?token=web-session`)
+})
+
+test('a failing entry-url listener still leaves the origin usable', async () => {
+  const { ctx, routes } = createHarness({ authenticatedUrl: null })
+  ctx.on('webserver/entry-url', () => {
+    throw new Error('another plugin broke its listener')
+  })
+  apply(ctx)
+  const res = fakeResponse()
+  await routes[0].handler(request(`${API}/url`), res)
+  assert.equal(res.captured.status, 200)
+  assert.equal(res.captured.body, ORIGIN)
+})
+
+test('without any credential source the probe answers the bare origin', async () => {
+  const { ctx, routes } = createHarness({ authenticatedUrl: null })
+  apply(ctx)
+  const res = fakeResponse()
+  await routes[0].handler(request(`${API}/url`), res)
+  assert.equal(res.captured.status, 200)
+  assert.equal(res.captured.body, ORIGIN)
 })
 
 test('anonymous admission does not lift the loopback check', async () => {

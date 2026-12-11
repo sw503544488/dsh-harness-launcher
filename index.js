@@ -353,12 +353,23 @@ export function apply(ctx) {
 
   const origin = () => ctx.webServer.getOrigin();
   // Resolved per request, never cached: this plugin can apply before the
-  // connection service exists, and a cached `undefined` mints no launch token,
-  // which would hand the launcher an unauthenticated URL.
+  // services exist, and a cached `undefined` mints no launch token, which would
+  // hand the launcher an unauthenticated URL.
+  //
+  // Three runtimes, in the order they existed: `connection.authenticatedUrl`
+  // until DSH 0.2.2-rc.5, the `webserver/entry-url` collection from
+  // 0.2.3-alpha.1, and the bare origin when neither supplies a credential.
   const browserUrl = () => {
     const base = origin();
     const connection = ctx.get('connection');
-    return typeof connection?.authenticatedUrl === 'function' ? connection.authenticatedUrl(base) : base;
+    if (typeof connection?.authenticatedUrl === 'function') return connection.authenticatedUrl(base);
+    const entries = [];
+    try {
+      ctx.emit(ctx.webServer, 'webserver/entry-url', base, entries);
+    } catch {
+      // A failing listener must not cost the launcher its entry URL.
+    }
+    return entries.find((candidate) => candidate.open)?.url ?? base;
   };
 
   const collectStatus = async () => {
@@ -530,7 +541,7 @@ export function apply(ctx) {
 
   // The probe rides in from `launcher.vbs`, which holds no Cookie, and a
   // WebServer registration is admitted as `required` unless it declares
-  // otherwise (DSH v0.2.2-rc.2 and later). Declaring it here is what keeps the
+  // otherwise (DSH 0.2.3-alpha.1 and later). Declaring it here is what keeps the
   // launcher able to see a running Host at all; every mutation below keeps the
   // credential requirement, so only this one path is anonymous.
   const probePath = `${API_BASE}/url`;

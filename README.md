@@ -36,9 +36,20 @@ dsh plugin --profile web add github:sw503544488/dsh-harness-launcher
 | 条件 | 说明 |
 |---|---|
 | Windows | 依赖 `.lnk` + VBScript，`package.json` 已声明 `os: ["win32"]` |
-| DeepSeek Harness | 已在 profile 里运行着 Web UI |
+| DeepSeek Harness | `>=0.2.1-rc.3`（`package.json` 的 `engines.dsh`）；已在 profile 里运行着 Web UI |
 | `dsh` 在 PATH | 生成图标时用 `where dsh` 解析出绝对路径写进脚本，之后不依赖 PATH |
 | 安装时需要 git + pnpm | 这是通过 GitHub 安装的前置条件，不是本插件的要求 |
+
+### 版本支持
+
+`engines.dsh: ">=0.2.1-rc.3"`。这条版本线中间发生过两次 API 变更，两档都已适配：
+
+| DSH 版本 | 路由准入 | 带令牌地址的来源 |
+|---|---|---|
+| `0.2.1-rc.3` ~ `0.2.2-rc.5` | 路由一律放行，`auth` 字段被忽略 | `connection.authenticatedUrl` |
+| `0.2.3-alpha.1` 起 | 默认 `required`，探活路由显式声明 `auth: 'anonymous'` | `webserver/entry-url` 收集 |
+
+两档都不命中时退回裸 origin，浏览器沿用已有的 Cookie。不设上限：DSH 的版本匹配带 `includePrerelease`，`>=` 的写法不会在下一个预发布版本上把插件挡在门外。
 
 ## 安装方式
 
@@ -98,7 +109,7 @@ dsh plugin --profile web remove dsh-harness-launcher
 ```
 
 - Host 半（`index.js`）注册 `/plugins/harness-launcher/api/*`：
-  - `GET /url` — 纯文本，当前进程的**带令牌**地址（启动器的探针）。它声明为 `auth: 'anonymous'`：`launcher.vbs` 手里没有 Cookie，而 WebServer 自 DSH `v0.2.2-rc.2` 起默认把路由判为 `required`。其余路由保持认证要求；
+  - `GET /url` — 纯文本，当前进程的**带令牌**地址（启动器的探针）。它声明为 `auth: 'anonymous'`：`launcher.vbs` 手里没有 Cookie，而 WebServer 自 DSH `0.2.3-alpha.1` 起默认把路由判为 `required`。其余路由保持认证要求；
   - `GET /status` — 面板状态的 JSON；
   - `POST /icon` `/open` `/restart` `/close`。
 - 令牌由 Harness 每次启动重新生成，所以 URL 由 Host 现算现给，脚本里**不存**令牌。
