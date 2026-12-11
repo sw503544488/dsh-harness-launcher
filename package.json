@@ -1,6 +1,6 @@
 {
   "name": "dsh-harness-launcher",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "One desktop icon for DeepSeek Harness: starts it hidden when stopped, reopens the running UI, and adds restart/close plus an optional sidebar icon to Settings.",
   "repository": {
     "type": "git",
