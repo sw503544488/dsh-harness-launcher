@@ -22,7 +22,7 @@ dsh plugin --profile web add github:sw503544488/dsh-harness-launcher
   1. 探测本机 Harness 是否在响应；
   2. 在跑 → 直接用**带认证令牌的地址**打开默认浏览器（不会起第二个进程）；
   3. 没跑 → 以隐藏窗口启动 `dsh --profile web --no-open`，等它就绪后再打开浏览器；
-  4. 60 秒还没起来 → 弹窗报错并指出日志路径，而不是静默失败。
+  4. 90 秒还没起来 → 弹窗报错并指出日志路径，而不是静默失败；端口上已有 Host 但探活被拒（401/403）时不再重复拉起，直接打开它并说明原因。
 - **零黑窗**：图标指向 `wscript.exe <launcher.vbs>`，控制台窗口自始至终不出现。
 - **重启 / 关闭**：第一次点击变成「再次点击确认…」，5 秒内不点就自动取消。
 - **中英双语**，跟随界面语言。
@@ -98,7 +98,7 @@ dsh plugin --profile web remove dsh-harness-launcher
 ```
 
 - Host 半（`index.js`）注册 `/plugins/harness-launcher/api/*`：
-  - `GET /url` — 纯文本，当前进程的**带令牌**地址（启动器的探针）；
+  - `GET /url` — 纯文本，当前进程的**带令牌**地址（启动器的探针）。它声明为 `auth: 'anonymous'`：`launcher.vbs` 手里没有 Cookie，而 WebServer 自 DSH `v0.2.2-rc.2` 起默认把路由判为 `required`。其余路由保持认证要求；
   - `GET /status` — 面板状态的 JSON；
   - `POST /icon` `/open` `/restart` `/close`。
 - 令牌由 Harness 每次启动重新生成，所以 URL 由 Host 现算现给，脚本里**不存**令牌。
@@ -108,7 +108,7 @@ dsh plugin --profile web remove dsh-harness-launcher
 
 - 所有路由只接受 **loopback** 请求（`Host` 头必须是 `localhost` / `127.0.0.1` / `::1`）。
 - 所有写操作必须带 `x-dsh-launcher` 自定义头；跨站页面发不了这个头（会触发预检，而本服务不应答 CORS），因此无法被别的网页驱动去关掉你的 Harness。
-- `GET /url` 会暴露当前的启动令牌——这是本机任意进程本来就能拿到的信息（同机进程可以直接连端口），但它确实意味着**不要把端口暴露到局域网**。
+- `GET /url` 是唯一免认证的路由，它会暴露当前的启动令牌——这是本机任意进程本来就能拿到的信息（同机进程可以直接连端口），但它确实意味着**不要把端口暴露到局域网**。写操作始终要求认证。
 
 ## 卸载
 
@@ -131,6 +131,10 @@ node tools/make-icon.mjs    # 重写 icon.ico（16/24/32/48）
 ```
 
 仓库里提交的是**可直接运行的 JS**，没有编译步骤——这样从 GitHub 安装时不需要任何构建环境。
+
+```powershell
+npm test    # 路由准入与生成脚本的回归测试
+```
 
 ## English summary
 
