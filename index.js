@@ -141,11 +141,26 @@ If probeStatus = 401 Or probeStatus = 403 Then
   WScript.Quit 0
 End If
 
+' Any other answer means a Host owns the port and is still starting: it binds
+' before it can mint launch URLs. Starting a second one would load for half a
+' minute and then die on a port that is already taken, so wait instead.
+If probeStatus <> 0 Then
+  Log "already answering (" & probeStatus & "); waiting for it instead of starting another"
+  AwaitReady
+  WScript.Quit 0
+End If
+
 Log "not reachable; starting it hidden"
 StartHost
 
 Sub StartHost()
   shell.Run Quote(DSH_CMD) & " --profile " & DSH_PROFILE & " --no-open", 0, False
+  AwaitReady
+End Sub
+
+' Poll until the Host hands back a usable URL. Shared by the start path and the
+' already-starting path, which differ only in whether a process was spawned.
+Sub AwaitReady()
   Dim waited, url
   waited = 0
   Do While waited < START_TIMEOUT_MS

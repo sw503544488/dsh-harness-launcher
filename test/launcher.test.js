@@ -210,6 +210,11 @@ test('an occupied port that refuses the probe is not started over', () => {
   const script = launcherScript(SCRIPT_OPTIONS)
   assert.match(script, /probeStatus/u)
   assert.match(script, /OriginOf/u)
+  // A Host that owns the port but is not ready yet is waited for, not started
+  // over: the spawn lives in StartHost alone and the wait is shared.
+  assert.match(script, /probeStatus <> 0/u)
+  assert.match(script, /Sub AwaitReady\(\)/u)
+  assert.equal(script.match(/shell\.Run Quote\(DSH_CMD\)/gu)?.length, 1)
 })
 
 test('the rendered launcher parses as VBScript', { skip: process.platform !== 'win32' }, async () => {
