@@ -352,6 +352,21 @@ export function apply(ctx) {
   };
 
   const origin = () => ctx.webServer.getOrigin();
+
+  // A Host that is still loading can answer this route before the plugin that
+  // mints launch tokens has mounted. `loader.await()` settles when no import or
+  // lifecycle task is pending, so it marks the difference between "no credential
+  // yet" and "this Host mints none at all".
+  let loaded = true;
+  const settling = ctx.get('loader')?.await?.();
+  if (settling !== undefined) {
+    loaded = false;
+    const settle = () => {
+      loaded = true;
+    };
+    void settling.then(settle, settle);
+  }
+
   // Resolved per request, never cached: this plugin can apply before the
   // services exist, and a cached `undefined` mints no launch token, which would
   // hand the launcher an unauthenticated URL.
@@ -359,6 +374,8 @@ export function apply(ctx) {
   // Three runtimes, in the order they existed: `connection.authenticatedUrl`
   // until DSH 0.2.2-rc.5, the `webserver/entry-url` collection from
   // 0.2.3-alpha.1, and the bare origin when neither supplies a credential.
+  // Undefined means the URL cannot be used to sign in yet — a still-loading Host
+  // reports that rather than pretending it is ready.
   const browserUrl = () => {
     const base = origin();
     const connection = ctx.get('connection');
@@ -369,7 +386,9 @@ export function apply(ctx) {
     } catch {
       // A failing listener must not cost the launcher its entry URL.
     }
-    return entries.find((candidate) => candidate.open)?.url ?? base;
+    const entry = entries.find((candidate) => candidate.open);
+    if (entry !== undefined) return entry.url;
+    return loaded ? base : undefined;
   };
 
   /**
@@ -382,7 +401,9 @@ export function apply(ctx) {
    * parameter is ignored by the Host.
    */
   const handoffUrl = () => {
-    const url = new URL(browserUrl());
+    const target = browserUrl();
+    if (target === undefined) return undefined;
+    const url = new URL(target);
     url.searchParams.set('_', String(Date.now()));
     return url.toString();
   };
@@ -397,7 +418,7 @@ export function apply(ctx) {
     } catch {
       iconExists = false;
     }
-    const url = browserUrl();
+    const url = browserUrl() ?? '';
     let parsed;
     try {
       parsed = new URL(url);
@@ -477,7 +498,14 @@ export function apply(ctx) {
         writeError(res, { code: 'method-error', message: 'GET only' }, 405);
         return;
       }
-      writeText(res, 200, handoffUrl());
+      const target = handoffUrl();
+      if (target === undefined) {
+        // Reported while the Host is still loading: handing out the bare origin
+        // would say "ready" for a page the browser cannot sign in with.
+        writeText(res, 503, 'not ready');
+        return;
+      }
+      writeText(res, 200, target);
       return;
     }
 
@@ -531,7 +559,12 @@ export function apply(ctx) {
         }
         case 'open': {
           await readJsonBody(req);
-          spawnDetached('rundll32.exe', ['url.dll,FileProtocolHandler', handoffUrl()]);
+          const target = handoffUrl();
+          if (target === undefined) {
+            writeError(res, { code: 'not-ready', message: 'the Host cannot mint a launch URL yet' }, 503);
+            return;
+          }
+          spawnDetached('rundll32.exe', ['url.dll,FileProtocolHandler', target]);
           writeOk(res, { ok: true, url: browserUrl() });
           return;
         }

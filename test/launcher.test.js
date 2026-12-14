@@ -27,7 +27,7 @@ const API = '/plugins/harness-launcher/api'
  * the pre-0.2.3-alpha.1 connection service, `null` is the current one where the
  * method is gone and the URL arrives through `webserver/entry-url` instead.
  */
-function createHarness({ authenticatedUrl = (base) => `${base}/?token=launch-token` } = {}) {
+function createHarness({ authenticatedUrl = (base) => `${base}/?token=launch-token`, loader } = {}) {
   const routes = []
   const listeners = new Map()
   const ctx = {
@@ -38,9 +38,10 @@ function createHarness({ authenticatedUrl = (base) => `${base}/?token=launch-tok
         return () => {}
       },
     },
-    get: (name) => (name === 'connection' && authenticatedUrl !== null
-      ? { authenticatedUrl }
-      : undefined),
+    get: (name) => {
+      if (name === 'loader') return loader
+      return name === 'connection' && authenticatedUrl !== null ? { authenticatedUrl } : undefined
+    },
     effect: (setup) => {
       setup()
       return () => {}
@@ -157,6 +158,37 @@ test('every handoff is a distinct URL, so a browser must navigate instead of reu
   // The launch token survives; only the nonce differs.
   assert.match(first.captured.body, /^http:\/\/127\.0\.0\.1:3080\/\?token=launch-token&_=\d+$/u)
   assert.match(second.captured.body, /^http:\/\/127\.0\.0\.1:3080\/\?token=launch-token&_=\d+$/u)
+})
+
+test('a still-loading Host answers the probe as not ready instead of handing out a URL', async () => {
+  const settling = Promise.withResolvers()
+  const { ctx, routes } = createHarness({ authenticatedUrl: null, loader: { await: () => settling.promise } })
+  apply(ctx)
+
+  const before = fakeResponse()
+  await routes[0].handler(request(`${API}/url`), before)
+  assert.equal(before.captured.status, 503)
+
+  settling.resolve()
+  await settling.promise
+  await new Promise((resolve) => setImmediate(resolve))
+
+  const after = fakeResponse()
+  await routes[0].handler(request(`${API}/url`), after)
+  assert.equal(after.captured.status, 200)
+  assert.equal(stableUrl(after.captured.body), `${ORIGIN}/`)
+})
+
+test('a credential that is already available is served while the Host still loads', async () => {
+  const settling = Promise.withResolvers()
+  const { ctx, routes } = createHarness({ loader: { await: () => settling.promise } })
+  apply(ctx)
+  const res = fakeResponse()
+  await routes[0].handler(request(`${API}/url`), res)
+  assert.equal(res.captured.status, 200)
+  assert.match(res.captured.body, /\?token=launch-token/u)
+  settling.resolve()
+  await settling.promise
 })
 
 test('anonymous admission does not lift the loopback check', async () => {
