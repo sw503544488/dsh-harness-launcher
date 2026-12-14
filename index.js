@@ -372,6 +372,21 @@ export function apply(ctx) {
     return entries.find((candidate) => candidate.open)?.url ?? base;
   };
 
+  /**
+   * The URL to hand to a browser. The launch token is stable for the life of the
+   * process, so the plain URL repeats on every handoff: a browser that already
+   * has it open may focus that tab instead of navigating, and the user lands on
+   * whatever that tab last showed instead of a fresh login. A per-handoff nonce
+   * keeps every one of them a distinct URL, so the browser has to navigate and
+   * the token is exchanged again. The exchange reads only `token`, so the extra
+   * parameter is ignored by the Host.
+   */
+  const handoffUrl = () => {
+    const url = new URL(browserUrl());
+    url.searchParams.set('_', String(Date.now()));
+    return url.toString();
+  };
+
   const collectStatus = async () => {
     const [resolvedDsh, desktopPath] = await Promise.all([dshCommand().catch(() => null), desktop()]);
     const shortcut = join(desktopPath, `${SHORTCUT_NAME}.lnk`);
@@ -462,7 +477,7 @@ export function apply(ctx) {
         writeError(res, { code: 'method-error', message: 'GET only' }, 405);
         return;
       }
-      writeText(res, 200, browserUrl());
+      writeText(res, 200, handoffUrl());
       return;
     }
 
@@ -516,7 +531,7 @@ export function apply(ctx) {
         }
         case 'open': {
           await readJsonBody(req);
-          spawnDetached('rundll32.exe', ['url.dll,FileProtocolHandler', browserUrl()]);
+          spawnDetached('rundll32.exe', ['url.dll,FileProtocolHandler', handoffUrl()]);
           writeOk(res, { ok: true, url: browserUrl() });
           return;
         }

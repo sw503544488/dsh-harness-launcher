@@ -79,6 +79,13 @@ function fakeResponse() {
   }
 }
 
+/** Drop the per-handoff nonce so a test can compare the stable part of a URL. */
+function stableUrl(body) {
+  const url = new URL(body)
+  url.searchParams.delete('_')
+  return url.toString()
+}
+
 test('the probe is anonymous: the launcher script cannot carry a Cookie', () => {
   const { ctx, routes } = createHarness()
   apply(ctx)
@@ -113,7 +120,7 @@ test('the launch URL comes from the entry-url collection when the connection has
   const res = fakeResponse()
   await routes[0].handler(request(`${API}/url`), res)
   assert.equal(res.captured.status, 200)
-  assert.equal(res.captured.body, `${ORIGIN}/?token=web-session`)
+  assert.equal(stableUrl(res.captured.body), `${ORIGIN}/?token=web-session`)
 })
 
 test('a failing entry-url listener still leaves the origin usable', async () => {
@@ -125,7 +132,7 @@ test('a failing entry-url listener still leaves the origin usable', async () => 
   const res = fakeResponse()
   await routes[0].handler(request(`${API}/url`), res)
   assert.equal(res.captured.status, 200)
-  assert.equal(res.captured.body, ORIGIN)
+  assert.equal(stableUrl(res.captured.body), `${ORIGIN}/`)
 })
 
 test('without any credential source the probe answers the bare origin', async () => {
@@ -134,7 +141,22 @@ test('without any credential source the probe answers the bare origin', async ()
   const res = fakeResponse()
   await routes[0].handler(request(`${API}/url`), res)
   assert.equal(res.captured.status, 200)
-  assert.equal(res.captured.body, ORIGIN)
+  assert.equal(stableUrl(res.captured.body), `${ORIGIN}/`)
+})
+
+test('every handoff is a distinct URL, so a browser must navigate instead of reusing a tab', async () => {
+  const { ctx, routes } = createHarness()
+  apply(ctx)
+  const first = fakeResponse()
+  await routes[0].handler(request(`${API}/url`), first)
+  await new Promise((resolve) => setTimeout(resolve, 2))
+  const second = fakeResponse()
+  await routes[0].handler(request(`${API}/url`), second)
+
+  assert.notEqual(first.captured.body, second.captured.body)
+  // The launch token survives; only the nonce differs.
+  assert.match(first.captured.body, /^http:\/\/127\.0\.0\.1:3080\/\?token=launch-token&_=\d+$/u)
+  assert.match(second.captured.body, /^http:\/\/127\.0\.0\.1:3080\/\?token=launch-token&_=\d+$/u)
 })
 
 test('anonymous admission does not lift the loopback check', async () => {
